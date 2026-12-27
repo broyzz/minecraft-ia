@@ -1,0 +1,47 @@
+[project]
+name = "minecraft-ia"
+version = "0.1.0"
+description = "Conecta o Claude ao seu mundo de Minecraft para tirar dúvidas com base no seu save."
+license = "MIT"
+license-files = ["LICENSE"]
+readme = "README.md"
+authors = [
+    { name = "Bruno Oliveira Marques", email = "44532885+broyzz@users.noreply.github.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "mcp>=2.4.1",
+    "python-dotenv>=1.2.5",
+]
+
+[project.scripts]
+minecraft-ia = "minecraft_ia.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "mypy>=2.5.0",
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+]
+
+[tool.uv]
+python-preference = "system"
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "D1", "RUF"]
+# RUF001 a RUF003 confundem a pontuação do português com erros de digitação.
+ignore = ["RUF001", "RUF002", "RUF003", "D107"]
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

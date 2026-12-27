@@ -1,0 +1,12 @@
+# Ambiente e segredos
+.venv/
+.env
+
+# Arquivos gerados
+__pycache__/
+*.egg-info/
+build/
+dist/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
