@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
-_CHAVE_DE_SAIDA = re.compile(r"result|output|product(?!ive)", re.IGNORECASE)
+_CHAVE_DE_SAIDA = re.compile(r"result|output|product(?!ive)|^drops$", re.IGNORECASE)
 _CHAVE_DE_ITEM = re.compile(
     r"item|ingredient|input|reagent|base|addition|template|cast|catalyst|material|result|output",
     re.IGNORECASE,

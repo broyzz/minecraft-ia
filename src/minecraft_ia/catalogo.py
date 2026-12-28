@@ -1,5 +1,6 @@
 """Base local de receitas, tags e guias do modpack, montada a partir dos arquivos do jogo."""
 
+import contextlib
 import hashlib
 import io
 import json
@@ -21,11 +22,12 @@ from .missoes import idioma_do_jogo
 from .receitas import Parte, Receita, condicoes_atendidas, interpretar_receita
 
 # Mude quando o conteúdo da base mudar, para que ela seja refeita.
-_VERSAO = 2
+_VERSAO = 3
 _RECEITA = re.compile(r"data/([^/]+)/recipes?/(.+)\.json")
 _TAG = re.compile(r"data/([^/]+)/tags/items?/(.+)\.json")
 _IDIOMA = re.compile(r"assets/([^/]+)/lang/([a-z]{2}_[a-z]{2})\.json")
 _MOD_ID = re.compile(r"^\s*modId\s*=\s*[\"']([\w.\-]+)[\"']", re.MULTILINE)
+_TAGS_EXPORTADAS = "tags/minecraft:item/"
 _LEITORES = 16
 # O KubeJS grava milhares de arquivos; antes disso a exportação pode estar pela metade.
 _SEGUNDOS_DE_ESPERA_DA_EXPORTACAO = 15
@@ -183,22 +185,36 @@ class _Leitor:
         self.dados.guias.update({pagina.ident: pagina for pagina in paginas})
 
 
-def _ler_exportacao(pasta: Path) -> tuple[dict[str, dict[str, Any]], int]:
-    """Lê as receitas finais; devolve também quantas não puderam ser lidas."""
+def _ler_exportacao(pasta: Path, dados: _Dados) -> None:
+    """Substitui receitas e tags pelas finais, já com as mudanças feitas pelo modpack."""
     indice = json.loads((pasta / "index.json").read_text("utf-8"))
-    caminhos = [c for c in indice if isinstance(c, str) and c.startswith("recipes/")]
+    nomes = [c for c in indice if isinstance(c, str)]
+    receitas = [c for c in nomes if c.startswith("recipes/")]
+    tags = [c for c in nomes if c.startswith(_TAGS_EXPORTADAS)]
 
-    def ler(caminho: str) -> tuple[str, dict[str, Any]] | None:
-        _, mod, resto = caminho.split("/", 2)
+    def ler(caminho: str) -> Any:
         try:
-            dados = _json((pasta / caminho.replace(":", "/")).read_bytes())
+            return _json((pasta / caminho.replace(":", "/")).read_bytes())
         except (OSError, ValueError):
             return None
-        return (f"{mod}:{resto.removesuffix('.json')}", dados) if isinstance(dados, dict) else None
 
+    dados.receitas = {}
     with ThreadPoolExecutor(_LEITORES) as leitores:
-        lidas = [par for par in leitores.map(ler, caminhos, chunksize=64) if par]
-    return dict(lidas), len(caminhos) - len(lidas)
+        for caminho, conteudo in zip(receitas, leitores.map(ler, receitas), strict=True):
+            _, mod, resto = caminho.split("/", 2)
+            if isinstance(conteudo, dict):
+                dados.receitas[f"{mod}:{resto.removesuffix('.json')}"] = conteudo
+            else:
+                dados.falhas += 1
+        if tags:
+            dados.tags = defaultdict(set)
+        for caminho, conteudo in zip(tags, leitores.map(ler, tags), strict=True):
+            nome = caminho.removeprefix(_TAGS_EXPORTADAS).removesuffix(".json")
+            if isinstance(conteudo, list):
+                # O "?" no fim marca um valor opcional.
+                dados.tags[nome] = {str(valor).removesuffix("?") for valor in conteudo}
+            else:
+                dados.falhas += 1
 
 
 def _resolver_tags(tags: dict[str, set[str]]) -> dict[str, set[str]]:
@@ -306,6 +322,7 @@ class Catalogo:
         self._instancia = instancia
         self._pasta = pasta or Path.home() / ".minecraft-ia"
         codigo = hashlib.sha256(str(instancia).casefold().encode()).hexdigest()[:16]
+        self._codigo = codigo
         self._banco = self._pasta / f"{codigo}-v{_VERSAO}.sqlite"
         self._trava = threading.Lock()
         self._tarefa: threading.Thread | None = None
@@ -368,8 +385,7 @@ class Catalogo:
         leitor.pasta(self._instancia / "kubejs")
         dados = leitor.dados
         if exportacao is not None:
-            dados.receitas, perdidas = _ler_exportacao(exportacao.parent)
-            dados.falhas += perdidas
+            _ler_exportacao(exportacao.parent, dados)
         else:
             mods = dados.mods | {"minecraft", "neoforge"}
             dados.receitas = {
@@ -384,6 +400,11 @@ class Catalogo:
             "falhas": str(dados.falhas),
         }
         _gravar(self._banco, dados, self._instancia, info)
+        for antiga in self._pasta.glob(f"{self._codigo}-v*.sqlite"):
+            if antiga != self._banco:
+                # Outra sessão ainda pode estar usando a base antiga.
+                with contextlib.suppress(OSError):
+                    antiga.unlink()
 
     def _montar_em_segundo_plano(self) -> None:
         try:

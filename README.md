@@ -1,5 +1,8 @@
 # minecraft-ia
 
+[![CI](https://github.com/broyzz/minecraft-ia/actions/workflows/ci.yml/badge.svg)](https://github.com/broyzz/minecraft-ia/actions/workflows/ci.yml)
+[![Licença: MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-blue.svg)](LICENSE)
+
 Conecta o Claude ao seu mundo de Minecraft. Você pergunta "o que faço agora?" e a IA responde
 depois de olhar seus itens, seus baús, sua posição, os dias de jogo e suas missões.
 
@@ -37,11 +40,18 @@ Claude. O aplicativo do Claude liga e desliga o servidor sozinho, e cada pergunt
 ## Instalação
 
 Requisitos: Windows, [Claude para computador](https://claude.ai/download),
-[uv](https://docs.astral.sh/uv/) e Python 3.12 ou mais recente.
+e [uv](https://docs.astral.sh/uv/getting-started/installation/). Se faltar o Python (3.12 ou mais
+recente), o uv baixa sozinho.
 
-1. Feche o Claude por completo, também no ícone perto do relógio.
-2. Abra a pasta do projeto e dê dois cliques em `instalar.bat`.
-3. Abra o Claude.
+1. Baixe o projeto em **Code → Download ZIP** e extraia em uma pasta definitiva, ou use o Git:
+
+   ```powershell
+   git clone https://github.com/broyzz/minecraft-ia.git
+   ```
+
+2. Feche o Claude por completo, também no ícone perto do relógio.
+3. Abra a pasta do projeto e dê dois cliques em `instalar.bat`.
+4. Abra o Claude.
 
 A instalação é feita uma vez só. Ela guarda uma cópia da configuração anterior do Claude antes de
 adicionar o servidor. Não mova a pasta do projeto depois; se mover, rode `instalar.bat` de novo.
@@ -60,14 +70,14 @@ adicionar o servidor. Não mova a pasta do projeto depois; se mover, rode `insta
 
 ### Receitas reais do modpack
 
-O ATM10 remove, altera e adiciona milhares de receitas por script. Para usar as receitas finais, rode
+O ATM10 remove, altera e adiciona milhares de receitas por script. Para usar as receitas e tags finais, rode
 este comando no chat do jogo, com o mundo aberto e cheats permitidos:
 
 ```text
 /kubejs export debug
 ```
 
-O jogo recarrega os dados e grava as receitas em `local/kubejs/export`, na pasta do modpack. Isso não
+O jogo recarrega os dados e grava tudo em `local/kubejs/export`, na pasta do modpack. Isso não
 muda seu mundo. Rode de novo quando o modpack for atualizado; a IA avisa quando for preciso.
 
 Sem a exportação, as receitas vêm dos arquivos dos mods e as respostas trazem um aviso.
@@ -94,7 +104,9 @@ GDLauncher, FTB App e do launcher oficial. De outros launchers, basta informar a
 ## Limitações
 
 - Os dados são do último salvamento, não do instante exato.
-- As tags usadas nas receitas vêm dos arquivos; mudanças de tags feitas por script não aparecem.
+- Sem a exportação, receitas e tags são as originais dos mods, sem as mudanças do modpack.
+- Algumas receitas especiais, como as de abelhas e encantamentos, não têm item de entrada ou saída
+  identificável e não aparecem na busca.
 - Itens em redes AE2 e Refined Storage ainda não aparecem.
 - O jogo não registra o dono de um baú. A base é deduzida pela sua cama e pelo tempo que você passou
   em cada lugar; casos duvidosos aparecem como "talvez do jogador".
@@ -148,3 +160,5 @@ tests/           testes automatizados
 ## Licença
 
 [MIT](LICENSE)
+
+Projeto independente, sem vínculo com Mojang, Microsoft, Anthropic ou os autores dos modpacks.

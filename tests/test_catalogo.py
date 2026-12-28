@@ -23,7 +23,12 @@ def consultas(pasta: Path, monkeypatch: pytest.MonkeyPatch) -> Consultas:
     return Consultas()
 
 
-def exportar(instancia: Path, receitas: dict[str, dict[str, Any]], idade: float = 60) -> None:
+def exportar(
+    instancia: Path,
+    receitas: dict[str, dict[str, Any]],
+    idade: float = 60,
+    tags: dict[str, list[str]] | None = None,
+) -> None:
     """Imita os arquivos gravados pelo comando /kubejs export debug."""
     pasta = instancia / "local/kubejs/export"
     pasta.mkdir(parents=True, exist_ok=True)
@@ -33,6 +38,12 @@ def exportar(instancia: Path, receitas: dict[str, dict[str, Any]], idade: float 
         nomes.append(nome)
         (pasta / nome).parent.mkdir(parents=True, exist_ok=True)
         (pasta / nome).write_text(json.dumps(dados), "utf-8")
+    for tag, valores in (tags or {}).items():
+        nome = f"tags/minecraft:item/{tag}.json"
+        nomes.append(nome)
+        arquivo = pasta / nome.replace(":", "/")
+        arquivo.parent.mkdir(parents=True, exist_ok=True)
+        arquivo.write_text(json.dumps(valores), "utf-8")
     (pasta / "index.json").write_text(json.dumps([*nomes, "mods.json"]), "utf-8")
     momento = time.time() - idade
     os.utime(pasta / "index.json", (momento, momento))
@@ -84,6 +95,17 @@ def test_exportacao_substitui_as_receitas_dos_mods(consultas: Consultas, pasta: 
     assert dados["receitas"][0]["ingredientes"][0]["falta"] == 2
 
 
+def test_exportacao_substitui_as_tags_dos_mods(pasta: Path, tmp_path: Path) -> None:
+    """Valem as tags finais, com referências opcionais abertas e itens removidos fora."""
+    instancia = pasta / "atm10"
+    tags = {"c:ingots/iron": ["#c:extra?", "a:barra?"], "c:extra": ["a:outra", "#c:ausente?"]}
+    exportar(instancia, {}, tags=tags)
+    catalogo = Catalogo(instancia, tmp_path / "base")
+    catalogo.montar()
+    assert sorted(catalogo.itens_da_tag("c:ingots/iron")) == ["a:barra", "a:outra"]
+    assert catalogo.totais()["arquivos_nao_lidos"] == 0
+
+
 def test_situacao_da_exportacao(pasta: Path, tmp_path: Path) -> None:
     """A exportação só é confiável enquanto o modpack não muda."""
     instancia = pasta / "atm10"
@@ -116,6 +138,13 @@ def test_base_so_e_refeita_quando_o_modpack_muda(pasta: Path, tmp_path: Path) ->
     catalogo = Catalogo(pasta / "atm10", tmp_path / "base")
     with pytest.raises(CatalogoEmPreparo):
         catalogo.preparar()
+    antiga = tmp_path / "base" / f"{catalogo._codigo}-v0.sqlite"
+    de_outro_modpack = tmp_path / "base/outro-v0.sqlite"
+    for arquivo in (antiga, de_outro_modpack):
+        arquivo.parent.mkdir(exist_ok=True)
+        arquivo.touch()
+    catalogo.montar()
+    assert (antiga.exists(), de_outro_modpack.exists()) == (False, True)
     catalogo.preparar(30)
     catalogo.preparar()
     (pasta / "atm10/mods/novo.jar").write_bytes(b"quebrado")
@@ -149,6 +178,15 @@ def test_base_so_e_refeita_quando_o_modpack_muda(pasta: Path, tmp_path: Path) ->
             },
             [Parte(("a:x",), 8)],
             [Parte(("a:z",), 4)],
+        ),
+        (
+            {
+                "type": "a:b",
+                "input": {"item": "a:x"},
+                "drops": {"type": "a:itens", "items": [{"result": {"id": "a:z", "count": 2}}]},
+            },
+            [Parte(("a:x",))],
+            [Parte(("a:z",), 2)],
         ),
     ],
 )
