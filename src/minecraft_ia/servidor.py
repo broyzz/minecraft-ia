@@ -1,6 +1,5 @@
 """Servidor MCP: as ferramentas que o Claude usa para consultar o jogo."""
 
-import os
 import sqlite3
 import struct
 import threading
@@ -19,6 +18,10 @@ INSTRUCOES = """\
 Estas ferramentas leem o save do Minecraft deste computador, sem alterar nada.
 Use-as em qualquer pergunta sobre o jogo, o modpack, os itens ou o progresso do jogador.
 
+- Configuração: é feita uma única vez e vale para todas as sessões. Se uma ferramenta disser
+  que falta configurar, faça as perguntas que ela indicar, chame configurar e siga com o pedido.
+  Se já estiver configurado, não pergunte de novo; só mude algo quando o jogador pedir.
+- Leve em conta o perfil_do_jogador (objetivo e experiência) nos conselhos.
 - Responda em português e mantenha em inglês os nomes de itens e mods, como no jogo.
 - Consulte os dados antes de aconselhar. Para "o que faço agora?", use situacao_atual,
   meus_itens, progresso_por_capitulo e missoes_disponiveis.
@@ -39,6 +42,9 @@ Use-as em qualquer pergunta sobre o jogo, o modpack, os itens ou o progresso do 
 """
 
 _LEITURA = ToolAnnotations(read_only_hint=True, open_world_hint=False)
+_CONFIGURACAO = ToolAnnotations(
+    read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False
+)
 
 # Uma consulta por vez: chamadas simultâneas leriam o mesmo mapa duas vezes.
 _TRAVA = threading.Lock()
@@ -66,8 +72,28 @@ def _consultar(consulta: Callable[..., dict[str, Any]], *argumentos: Any) -> dic
 def criar_servidor() -> MCPServer:
     """Cria o servidor com todas as ferramentas registradas."""
     servidor = MCPServer("minecraft-ia", instructions=INSTRUCOES, log_level="WARNING")
-    consultas = Consultas(os.environ.get("MINECRAFT_IA_MUNDO", ""))
+    consultas = Consultas()
     threading.Thread(target=consultas.adiantar_catalogo, daemon=True).start()
+
+    @servidor.tool(title="Ver configuração", annotations=_LEITURA)
+    def ver_configuracao() -> dict[str, Any]:
+        """Mostra o modpack, o mundo e o perfil guardados, ou o que falta perguntar."""
+        return _consultar(consultas.ver_configuracao)
+
+    @servidor.tool(title="Configurar", annotations=_CONFIGURACAO)
+    def configurar(
+        pasta_do_modpack: str | None = None,
+        mundo: str | None = None,
+        objetivo: str | None = None,
+        experiencia: str | None = None,
+    ) -> dict[str, Any]:
+        """Guarda as respostas do jogador para todas as sessões.
+
+        Use na primeira vez ou quando ele pedir para mudar de modpack, mundo ou objetivo. Envie
+        só o que ele respondeu: o que for omitido continua como estava. Em mundo, use o nome
+        da pasta do mundo, ou vazio para usar sempre o último jogado.
+        """
+        return _consultar(consultas.configurar, pasta_do_modpack, mundo, objetivo, experiencia)
 
     @servidor.tool(title="Situação atual", annotations=_LEITURA)
     def situacao_atual() -> dict[str, Any]:
@@ -145,9 +171,9 @@ def criar_servidor() -> MCPServer:
 
     @servidor.tool(title="Selecionar mundo", annotations=_LEITURA)
     def selecionar_mundo(nome: str = "") -> dict[str, Any]:
-        """Troca o mundo consultado, por parte do nome do mundo ou do modpack.
+        """Consulta outro mundo só nesta sessão, por parte do nome do mundo ou do modpack.
 
-        Vazio volta ao mundo padrão.
+        Vazio volta ao mundo configurado. Para mudar de vez, use configurar.
         """
         return _consultar(consultas.selecionar, nome)
 

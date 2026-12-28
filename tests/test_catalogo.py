@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from minecraft_ia.catalogo import Catalogo, CatalogoEmPreparo
+from minecraft_ia.configuracao import configurar
 from minecraft_ia.consultas import Consultas
 from minecraft_ia.missoes import _tarefa
 from minecraft_ia.receitas import Parte, condicoes_atendidas, interpretar_receita
@@ -18,12 +19,12 @@ from minecraft_ia.receitas import Parte, condicoes_atendidas, interpretar_receit
 def consultas(pasta: Path, monkeypatch: pytest.MonkeyPatch) -> Consultas:
     """Consultas que enxergam só o mundo de teste."""
     monkeypatch.setattr("minecraft_ia.mundos._pastas_padrao", lambda: [pasta])
-    monkeypatch.delenv("MINECRAFT_IA_PASTAS", raising=False)
+    configurar(str(pasta / "atm10"))
     return Consultas()
 
 
 def exportar(instancia: Path, receitas: dict[str, dict[str, Any]], idade: float = 60) -> None:
-    """Imita os arquivos gravados pelo comando /kubejs export."""
+    """Imita os arquivos gravados pelo comando /kubejs export debug."""
     pasta = instancia / "local/kubejs/export"
     pasta.mkdir(parents=True, exist_ok=True)
     nomes = []
@@ -43,7 +44,7 @@ def test_como_fazer_compara_com_o_estoque(consultas: Consultas) -> None:
     assert dados["item"] == "maquinas:prensa"
     assert dados["nome"] == "Iron Press"
     assert dados["receitas_confirmadas"] is False
-    assert "/kubejs export" in dados["aviso"]
+    assert "/kubejs export debug" in dados["aviso"]
     barras, diamante = dados["receitas"][0]["ingredientes"]
     assert (barras["precisa"], barras["tem"], barras["falta"]) == (
         2,

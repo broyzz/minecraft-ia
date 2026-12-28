@@ -1,11 +1,15 @@
 """Junta os leitores e monta as respostas entregues à IA."""
 
 import contextlib
+import json
 from collections import Counter
+from dataclasses import asdict
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from .catalogo import Catalogo
+from .configuracao import NaoConfigurado, carregar, configurar, mundo_configurado
 from .jogador import Jogador, ler_conquistas, ler_jogador, ler_tempo
 from .mapa import LeitorMapa, Recipiente, separar_por_dono
 from .missoes import (
@@ -24,14 +28,22 @@ from .receitas import Receita
 _LIMITE_MAXIMO = 300
 _ESPERA_DO_CATALOGO = 30
 _MAXIMO_DO_GUIA = 12_000
+_PERGUNTAS = (
+    "O minecraft-ia ainda não foi configurado. Faça estas perguntas ao jogador, em uma só "
+    "mensagem, e espere a resposta: (1) qual é a pasta do modpack, a que contém 'mods' e "
+    "'saves', oferecendo os modpacks encontrados; (2) qual mundo usar, ou sempre o último "
+    "jogado; (3) qual é o objetivo ou estilo dele, como tecnologia, magia, exploração ou "
+    "terminar as missões; (4) quanta experiência ele tem com modpacks. Só a pasta é "
+    "obrigatória. Não escolha por ele. Depois chame configurar e responda ao pedido original."
+)
 
 
 class Consultas:
     """Responde perguntas sobre o mundo escolhido, sempre a partir do save atual."""
 
-    def __init__(self, filtro: str = "") -> None:
-        self._padrao = filtro
-        self._filtro = filtro
+    def __init__(self) -> None:
+        # Mundo consultado só nesta sessão; None usa o da configuração.
+        self._temporario: str | None = None
         self._mapa = LeitorMapa()
         self._livros: dict[str, Livro] = {}
         self._catalogos: dict[str, Catalogo] = {}
@@ -39,7 +51,21 @@ class Consultas:
     # Apoio
 
     def _mundo(self) -> Mundo:
-        return escolher_mundo(self._filtro)
+        # Lida a cada consulta: outra sessão pode ter mudado a configuração.
+        configuracao = carregar()
+        if configuracao is None:
+            raise NaoConfigurado(_mensagem_de_configuracao())
+        if self._temporario is not None:
+            return escolher_mundo(self._temporario, self._conhecidos())
+        return mundo_configurado(configuracao)
+
+    @staticmethod
+    def _conhecidos() -> list[Mundo]:
+        """Mundos dos launchers conhecidos e do modpack configurado, sem repetição."""
+        mundos = {m.save.resolve(): m for m in listar_mundos()}
+        if configuracao := carregar():
+            mundos |= {m.save.resolve(): m for m in listar_mundos([Path(configuracao.pasta)])}
+        return sorted(mundos.values(), key=lambda mundo: mundo.salvo_em, reverse=True)
 
     def _livro(self, mundo: Mundo) -> Livro:
         chave = str(mundo.instancia)
@@ -75,6 +101,13 @@ class Consultas:
             "minutos_desde_o_salvamento": minutos,
         }
 
+    @staticmethod
+    def _perfil() -> dict[str, str]:
+        configuracao = carregar()
+        if configuracao is None:
+            return {}
+        return {"objetivo": configuracao.objetivo, "experiencia": configuracao.experiencia}
+
     def _recipientes(
         self, mundo: Mundo, jogador: Jogador
     ) -> tuple[list[Recipiente], list[Recipiente], int]:
@@ -95,15 +128,45 @@ class Consultas:
         """Lista os mundos do computador e mostra qual está em uso."""
         return {
             "em_uso": self._cabecalho(self._mundo()),
-            "mundos": [self._cabecalho(m) for m in listar_mundos()],
+            "mundos": [self._cabecalho(m) for m in self._conhecidos()],
         }
 
     def selecionar(self, filtro: str) -> dict[str, Any]:
-        """Troca o mundo consultado; vazio volta ao mundo padrão."""
-        filtro = filtro.strip() or self._padrao
-        mundo = escolher_mundo(filtro)
-        self._filtro = filtro
-        return {"em_uso": self._cabecalho(mundo)}
+        """Troca o mundo consultado só nesta sessão; vazio volta ao configurado."""
+        filtro = filtro.strip()
+        if filtro:
+            escolher_mundo(filtro, self._conhecidos())
+        self._temporario = filtro or None
+        return {"em_uso": self._cabecalho(self._mundo())}
+
+    def ver_configuracao(self) -> dict[str, Any]:
+        """Mostra a configuração guardada ou o que falta perguntar ao jogador."""
+        configuracao = carregar()
+        if configuracao is None:
+            return {
+                "configurado": False,
+                "o_que_fazer": _PERGUNTAS,
+                "modpacks_encontrados": _modpacks_encontrados(),
+            }
+        return {"configurado": True, **asdict(configuracao)}
+
+    def configurar(
+        self,
+        pasta: str | None = None,
+        mundo: str | None = None,
+        objetivo: str | None = None,
+        experiencia: str | None = None,
+    ) -> dict[str, Any]:
+        """Guarda as respostas do jogador e já começa a ler o modpack."""
+        nova = configurar(pasta, mundo, objetivo, experiencia)
+        self._temporario = None
+        self.adiantar_catalogo()
+        return {
+            "configurado": True,
+            **asdict(nova),
+            "em_uso": self._cabecalho(self._mundo()),
+            "aviso": "Guardado para todas as sessões. Não pergunte de novo.",
+        }
 
     def situacao(self) -> dict[str, Any]:
         """Resume o momento atual do jogador."""
@@ -114,6 +177,7 @@ class Consultas:
         conquistas = ler_conquistas(mundo.save, jogador.uuid)
         return {
             **self._cabecalho(mundo),
+            "perfil_do_jogador": self._perfil(),
             "versao_minecraft": tempo.versao,
             "dia_do_mundo": tempo.dia,
             "horas_jogadas": tempo.horas_jogadas,
@@ -404,6 +468,23 @@ def _resumir(recipiente: Recipiente, termo: str = "") -> dict[str, Any]:
         "itens": dict(itens[:60]),
         "tipos_omitidos": max(0, len(itens) - 60),
     }
+
+
+def _modpacks_encontrados() -> list[dict[str, Any]]:
+    """Modpacks achados nos launchers conhecidos, do mais recente ao mais antigo."""
+    modpacks: dict[Path, dict[str, Any]] = {}
+    for mundo in listar_mundos():
+        dados = modpacks.setdefault(
+            mundo.instancia,
+            {"modpack": mundo.modpack, "pasta": str(mundo.instancia), "mundos": []},
+        )
+        dados["mundos"].append(mundo.nome)
+    return list(modpacks.values())
+
+
+def _mensagem_de_configuracao() -> str:
+    encontrados = json.dumps(_modpacks_encontrados(), ensure_ascii=False)
+    return f"{_PERGUNTAS} Modpacks encontrados: {encontrados}"
 
 
 class _Avaliador:

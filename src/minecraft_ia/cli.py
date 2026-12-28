@@ -3,21 +3,14 @@
 import argparse
 import io
 import json
-import os
 import sys
-from pathlib import Path
-
-from dotenv import load_dotenv
 
 from .consultas import Consultas
 from .instalador import desinstalar, instalar
 
-_RAIZ = Path(__file__).resolve().parents[2]
-
 
 def main() -> None:
     """Executa o servidor ou um dos comandos de apoio."""
-    load_dotenv(_RAIZ / ".env")
     analisador = argparse.ArgumentParser(
         prog="minecraft-ia", description="Conecta o Claude ao seu mundo de Minecraft."
     )
@@ -39,7 +32,7 @@ def main() -> None:
         sys.stdout.reconfigure(encoding="utf-8")
     try:
         if comando == "diagnostico":
-            consultas = Consultas(os.environ.get("MINECRAFT_IA_MUNDO", ""))
+            consultas = Consultas()
             print(json.dumps(consultas.situacao(), ensure_ascii=False, indent=2))
         elif comando == "instalar":
             for arquivo in instalar():

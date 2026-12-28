@@ -55,16 +55,10 @@ def _pastas_padrao() -> list[Path]:
     ]
 
 
-def _pastas_extras() -> list[Path]:
-    """Pastas adicionais, informadas em MINECRAFT_IA_PASTAS e separadas por ';'."""
-    bruto = os.environ.get("MINECRAFT_IA_PASTAS", "")
-    return [Path(parte.strip()) for parte in bruto.split(";") if parte.strip()]
-
-
 def listar_mundos(pastas: list[Path] | None = None) -> list[Mundo]:
     """Lista os mundos encontrados, do salvo mais recentemente ao mais antigo."""
     encontrados: dict[Path, Mundo] = {}
-    for raiz in pastas if pastas is not None else _pastas_padrao() + _pastas_extras():
+    for raiz in pastas if pastas is not None else _pastas_padrao():
         for padrao in ("saves/*", "*/saves/*", "*/*/saves/*"):
             for save in raiz.glob(padrao):
                 try:
@@ -75,22 +69,15 @@ def listar_mundos(pastas: list[Path] | None = None) -> list[Mundo]:
     return sorted(encontrados.values(), key=lambda mundo: mundo.salvo_em, reverse=True)
 
 
-def escolher_mundo(filtro: str = "", pastas: list[Path] | None = None) -> Mundo:
-    """Escolhe o mundo salvo por último ou o que combina com o filtro.
+def escolher_mundo(filtro: str, mundos: list[Mundo]) -> Mundo:
+    """Escolhe o mundo mais recente que combina com o filtro.
 
     O filtro aceita parte do nome do mundo, do modpack ou do caminho do save.
     """
-    mundos = listar_mundos(pastas)
     termo = filtro.casefold().strip()
-    if termo:
-        exatos = [m for m in mundos if m.nome.casefold() == termo]
-        mundos = exatos or [
-            m for m in mundos if termo in f"{m.nome} {m.modpack} {m.save}".casefold()
-        ]
-    if not mundos:
-        detalhe = f" com '{filtro}'" if termo else ""
-        raise LookupError(
-            f"Nenhum mundo encontrado{detalhe}. Se o launcher usa outra pasta, "
-            "informe-a em MINECRAFT_IA_PASTAS no arquivo .env."
-        )
-    return mundos[0]
+    exatos = [m for m in mundos if m.nome.casefold() == termo]
+    parecidos = [m for m in mundos if termo in f"{m.nome} {m.modpack} {m.save}".casefold()]
+    achados = exatos or parecidos
+    if not achados:
+        raise LookupError(f"Nenhum mundo encontrado com '{filtro}'.")
+    return max(achados, key=lambda mundo: mundo.salvo_em)

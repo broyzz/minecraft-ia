@@ -3,8 +3,8 @@
 Conecta o Claude ao seu mundo de Minecraft. Você pergunta "o que faço agora?" e a IA responde
 depois de olhar seus itens, seus baús, sua posição, os dias de jogo e suas missões.
 
-O foco atual é o **All the Mods 10** (Minecraft 1.21.1, NeoForge) em mundo single player.
-Outros modpacks com FTB Quests podem funcionar, mas ainda não são garantidos.
+Funciona com o modpack que você escolher, em mundo single player. O mais testado é o **All the Mods
+10** (Minecraft 1.21.1, NeoForge); em outros, algumas consultas podem ter limitações.
 
 ## Como funciona
 
@@ -31,7 +31,8 @@ Claude. O aplicativo do Claude liga e desliga o servidor sozinho, e cada pergunt
 | `como_fazer` | Receitas de um item, com o que você já tem e o que falta |
 | `para_que_serve` | O que dá para produzir com um item |
 | `buscar_guias` e `ler_guia` | Explicações dos guias que vêm dentro dos mods |
-| `listar_mundos` e `selecionar_mundo` | Mundos encontrados e troca do mundo consultado |
+| `listar_mundos` e `selecionar_mundo` | Mundos encontrados e troca do mundo só na sessão atual |
+| `configurar` e `ver_configuracao` | Modpack, mundo e perfil guardados para todas as sessões |
 
 ## Instalação
 
@@ -63,7 +64,7 @@ O ATM10 remove, altera e adiciona milhares de receitas por script. Para usar as 
 este comando no chat do jogo, com o mundo aberto e cheats permitidos:
 
 ```text
-/kubejs export
+/kubejs export debug
 ```
 
 O jogo recarrega os dados e grava as receitas em `local/kubejs/export`, na pasta do modpack. Isso não
@@ -76,15 +77,19 @@ A primeira leitura de receitas e guias leva de alguns segundos a dois minutos. O
 
 ## Configuração
 
-Tudo é opcional. Copie `.env.example` para `.env`, edite e reinicie o Claude.
+Não há arquivo para editar. Na primeira pergunta, a IA pede:
 
-| Variável | Para que serve |
-|---|---|
-| `MINECRAFT_IA_MUNDO` | Mundo padrão. Vazio usa o mundo salvo por último |
-| `MINECRAFT_IA_PASTAS` | Pastas extras de instâncias, separadas por `;` |
+1. a **pasta do modpack**, a que contém `mods` e `saves` (os modpacks encontrados já são sugeridos);
+2. o **mundo**, ou sempre o último jogado;
+3. seu **objetivo**, como tecnologia, magia ou exploração;
+4. sua **experiência** com modpacks.
 
-São reconhecidas as pastas padrão de SKLauncher, CurseForge, Prism, Modrinth, ATLauncher,
-GDLauncher, FTB App e do launcher oficial.
+Só a pasta é obrigatória. As respostas ficam em `.minecraft-ia/config.json`, na sua pasta de usuário, e
+valem para todas as sessões. Para mudar, peça: "mude o modpack do minecraft-ia" ou "agora quero focar
+em magia".
+
+São sugeridos os modpacks das pastas padrão de SKLauncher, CurseForge, Prism, Modrinth, ATLauncher,
+GDLauncher, FTB App e do launcher oficial. De outros launchers, basta informar a pasta.
 
 ## Limitações
 
@@ -124,6 +129,7 @@ Os testes criam um mundo falso e não usam o seu save.
 src/minecraft_ia/
   nbt.py         formato binário dos saves
   snbt.py        formato de texto das missões
+  configuracao.py respostas da primeira configuração
   mundos.py      procura os mundos nos launchers
   jogador.py     posição, tempo, itens carregados e conquistas
   itens.py       extração de itens de qualquer bloco

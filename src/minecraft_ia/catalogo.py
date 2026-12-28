@@ -68,7 +68,7 @@ def _json(bruto: bytes) -> Any:
 
 
 def pasta_da_exportacao(instancia: Path) -> Path:
-    """Pasta em que o comando /kubejs export grava os dados finais do jogo."""
+    """Pasta em que o comando /kubejs export debug grava os dados finais do jogo."""
     return instancia / "local/kubejs/export"
 
 
@@ -429,8 +429,8 @@ class Catalogo:
                 "receitas_confirmadas": False,
                 "aviso": (
                     "As receitas vêm dos arquivos dos mods e o modpack altera milhares delas. "
-                    "Confira no JEI. Para usar as receitas reais, rode /kubejs export no jogo "
-                    "uma vez, com o mundo aberto."
+                    "Confira no JEI. Para usar as receitas reais, rode "
+                    "/kubejs export debug no jogo uma vez, com o mundo aberto."
                 ),
             }
         indice = pasta_da_exportacao(self._instancia) / "index.json"
@@ -440,8 +440,8 @@ class Catalogo:
             return {
                 "receitas_confirmadas": False,
                 "aviso": (
-                    "O modpack mudou depois da última exportação. Rode /kubejs export de novo "
-                    "no jogo para atualizar as receitas."
+                    "O modpack mudou depois da última exportação. Rode "
+                    "/kubejs export debug de novo no jogo para atualizar as receitas."
                 ),
             }
         return {"receitas_confirmadas": True}

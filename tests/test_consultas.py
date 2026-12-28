@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from minecraft_ia.configuracao import configurar
 from minecraft_ia.consultas import Consultas
 
 from .conftest import MISSAO_LIVRE, MISSAO_PRESA, UUID, Longo, bloco, gravar_regiao, pilha
@@ -14,7 +15,7 @@ from .conftest import MISSAO_LIVRE, MISSAO_PRESA, UUID, Longo, bloco, gravar_reg
 def consultas(pasta: Path, monkeypatch: pytest.MonkeyPatch) -> Consultas:
     """Consultas que enxergam só o mundo de teste."""
     monkeypatch.setattr("minecraft_ia.mundos._pastas_padrao", lambda: [pasta])
-    monkeypatch.delenv("MINECRAFT_IA_PASTAS", raising=False)
+    configurar(str(pasta / "atm10"))
     return Consultas()
 
 
