@@ -17,7 +17,7 @@ def test_ferramentas_pelo_protocolo(pasta: Path, monkeypatch: pytest.MonkeyPatch
     async def conversar() -> None:
         async with Client(criar_servidor()) as cliente:
             ferramentas = (await cliente.list_tools()).tools
-            assert len(ferramentas) == 8
+            assert len(ferramentas) == 12
             assert all(f.annotations and f.annotations.read_only_hint for f in ferramentas)
             certo = await cliente.call_tool("situacao_atual", {})
             assert not certo.is_error

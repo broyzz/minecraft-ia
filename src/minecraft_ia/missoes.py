@@ -2,7 +2,6 @@
 
 import json
 import re
-from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -13,6 +12,8 @@ _EXTENSOES = {".snbt", ".json5", ".json"}
 _FORMATACAO = re.compile(r"(?<!\\)[&§](?:#[0-9a-fA-F]{6}|[0-9a-fk-orA-FK-OR])")
 _CHAVE_TRADUCAO = re.compile(r"\{([\w.\-]+)\}")
 _ITEM_NO_FILTRO = re.compile(r"\bitem\(([^()]+)\)")
+# Filtros com outras condições, como "deste mod", não são só uma lista de itens aceitos.
+_FILTRO_SIMPLES = re.compile(r"(?:or\(|item(?:_tag)?\([^()]+\)|\)|\s)*")
 _TAG_NO_FILTRO = re.compile(r"\bitem_tag\(([^()]+)\)")
 
 
@@ -27,10 +28,7 @@ class Tarefa:
     tags: list[str]
     detalhe: str
     opcional: bool
-
-    def possuidos(self, estoque: Counter[str]) -> int:
-        """Quantos itens aceitos pela tarefa o jogador tem."""
-        return sum(estoque[item] for item in self.itens)
+    filtro: str = ""
 
 
 @dataclass
@@ -82,7 +80,7 @@ class _Textos:
 
     def __init__(self, instancia: Path, quests: Path, falhas: list[str]) -> None:
         self._traducoes: dict[str, Any] = {}
-        for idioma in dict.fromkeys(["en_us", _idioma(instancia)]):
+        for idioma in dict.fromkeys(["en_us", idioma_do_jogo(instancia)]):
             arquivos = sorted((quests / "lang" / idioma).rglob("*"))
             arquivos += sorted((quests / "lang").glob(f"{idioma}.*"))
             arquivos += sorted(instancia.glob(f"kubejs/assets/*/lang/{idioma}.json"))
@@ -113,7 +111,8 @@ class _Textos:
         return _limpar(self._texto(valor))
 
 
-def _idioma(instancia: Path) -> str:
+def idioma_do_jogo(instancia: Path) -> str:
+    """Idioma escolhido nas opções do jogo; inglês se não houver."""
     try:
         achado = re.search(
             r"^lang:(\w+)", (instancia / "options.txt").read_text("utf-8"), re.MULTILINE
@@ -136,13 +135,16 @@ def _tarefa(dados: dict[str, Any]) -> Tarefa:
     item = dados.get("item")
     itens: list[str] = []
     tags: list[str] = []
+    filtro = ""
     if isinstance(item, str):
         itens = [item]
     elif isinstance(item, dict):
         filtro = str((item.get("components") or {}).get("ftbfiltersystem:filter", ""))
-        itens = _ITEM_NO_FILTRO.findall(filtro)
-        tags = _TAG_NO_FILTRO.findall(filtro)
-        if not itens and not tags:
+        if _FILTRO_SIMPLES.fullmatch(filtro):
+            itens = _ITEM_NO_FILTRO.findall(filtro)
+            tags = _TAG_NO_FILTRO.findall(filtro)
+            filtro = ""
+        if not itens and not tags and not filtro:
             itens = [str(item.get("id", ""))]
     detalhe = next(
         (
@@ -168,6 +170,7 @@ def _tarefa(dados: dict[str, Any]) -> Tarefa:
         tags=tags,
         detalhe=detalhe,
         opcional=bool(dados.get("optional_task")),
+        filtro=filtro,
     )
 
 

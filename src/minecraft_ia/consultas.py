@@ -1,9 +1,11 @@
 """Junta os leitores e monta as respostas entregues à IA."""
 
+import contextlib
 from collections import Counter
 from datetime import datetime
 from typing import Any
 
+from .catalogo import Catalogo
 from .jogador import Jogador, ler_conquistas, ler_jogador, ler_tempo
 from .mapa import LeitorMapa, Recipiente, separar_por_dono
 from .missoes import (
@@ -17,8 +19,11 @@ from .missoes import (
     tarefas_pendentes,
 )
 from .mundos import Mundo, escolher_mundo, listar_mundos
+from .receitas import Receita
 
 _LIMITE_MAXIMO = 300
+_ESPERA_DO_CATALOGO = 30
+_MAXIMO_DO_GUIA = 12_000
 
 
 class Consultas:
@@ -29,6 +34,7 @@ class Consultas:
         self._filtro = filtro
         self._mapa = LeitorMapa()
         self._livros: dict[str, Livro] = {}
+        self._catalogos: dict[str, Catalogo] = {}
 
     # Apoio
 
@@ -40,6 +46,23 @@ class Consultas:
         if chave not in self._livros:
             self._livros[chave] = ler_livro(mundo.instancia)
         return self._livros[chave]
+
+    def _catalogo(self, mundo: Mundo) -> Catalogo:
+        chave = str(mundo.instancia)
+        if chave not in self._catalogos:
+            self._catalogos[chave] = Catalogo(mundo.instancia)
+        return self._catalogos[chave]
+
+    def _catalogo_pronto(self, mundo: Mundo) -> Catalogo:
+        catalogo = self._catalogo(mundo)
+        catalogo.preparar(_ESPERA_DO_CATALOGO)
+        return catalogo
+
+    def adiantar_catalogo(self) -> None:
+        """Começa a ler receitas e guias em segundo plano, antes da primeira pergunta."""
+        # Uma falha aqui não impede o servidor de ligar; ela reaparece na consulta.
+        with contextlib.suppress(LookupError, OSError):
+            self._catalogo(self._mundo()).preparar()
 
     @staticmethod
     def _cabecalho(mundo: Mundo) -> dict[str, Any]:
@@ -185,6 +208,7 @@ class Consultas:
         mundo = self._mundo()
         livro, progresso = self._missoes(mundo)
         estoque = self._estoque(mundo, ler_jogador(mundo.save))
+        avaliador = _Avaliador(progresso, estoque, self._catalogo(mundo))
         termo, filtro = busca.casefold().strip(), capitulo.casefold().strip()
         achadas: list[tuple[float, Missao]] = []
         for missao in livro.missoes.values():
@@ -198,7 +222,7 @@ class Consultas:
                 and filtro in missao.capitulo.casefold()
                 and termo in " ".join(textos).casefold()
             ):
-                achadas.append((_prontidao(missao, progresso, estoque), missao))
+                achadas.append((avaliador.prontidao(missao), missao))
         # No empate, vêm antes os capítulos em que o jogador já avançou mais.
         avanco = _avanco_por_capitulo(livro, progresso)
         achadas.sort(key=lambda par: (-par[0], -avanco[par[1].capitulo]))
@@ -213,9 +237,7 @@ class Consultas:
                     "capitulo": m.capitulo,
                     "opcional": m.opcional,
                     "prontidao": round(nota, 2),
-                    "falta": [
-                        _descrever(t, progresso, estoque) for t in tarefas_pendentes(m, progresso)
-                    ],
+                    "falta": [_descrever(t, avaliador) for t in tarefas_pendentes(m, progresso)],
                 }
                 for nota, m in achadas[:limite]
             ],
@@ -226,6 +248,7 @@ class Consultas:
         mundo = self._mundo()
         livro, progresso = self._missoes(mundo)
         estoque = self._estoque(mundo, ler_jogador(mundo.save))
+        avaliador = _Avaliador(progresso, estoque, self._catalogo(mundo))
         termo = busca.casefold().strip()
         missao = livro.missoes.get(busca.strip().upper())
         achadas = (
@@ -255,7 +278,7 @@ class Consultas:
                     "descricao": m.descricao,
                     "concluida": m.ident in progresso.concluidos,
                     "disponivel": disponivel(m, progresso),
-                    "tarefas": [_descrever(t, progresso, estoque) for t in m.tarefas],
+                    "tarefas": [_descrever(t, avaliador) for t in m.tarefas],
                     "depende_de": [ligacao(d) for d in m.dependencias],
                     "libera": [
                         ligacao(o.ident)
@@ -266,6 +289,104 @@ class Consultas:
                 for m in achadas[:5]
             ],
         }
+
+    def como_fazer(self, busca: str, limite: int = 6) -> dict[str, Any]:
+        """Mostra as receitas de um item e o que falta para cada uma."""
+        mundo = self._mundo()
+        catalogo = self._catalogo_pronto(mundo)
+        item, outros = _escolher_item(catalogo, busca)
+        estoque = self._estoque(mundo, ler_jogador(mundo.save))
+        abertas: dict[tuple[str, ...], list[str]] = {}
+        avaliadas = []
+        for receita in catalogo.que_produzem(item):
+            sobra, faltas, ingredientes = Counter(estoque), 0.0, []
+            for parte in receita.entradas:
+                if parte.opcoes not in abertas:
+                    abertas[parte.opcoes] = catalogo.opcoes_reais(parte)
+                aceitos = abertas[parte.opcoes]
+                descricao: dict[str, Any] = {
+                    "aceita": list(parte.opcoes[:8]),
+                    "precisa": parte.quantidade,
+                }
+                if not parte.opcoes[0].startswith("fluido:"):
+                    # O mesmo item não pode contar duas vezes na mesma receita.
+                    tem = {i: sobra[i] for i in aceitos if sobra[i]}
+                    descricao["tem"] = dict(list(tem.items())[:8])
+                    restante = parte.quantidade
+                    for nome, quantidade in tem.items():
+                        usado = min(restante, quantidade)
+                        sobra[nome] -= usado
+                        restante -= usado
+                    descricao["falta"] = restante
+                    faltas += restante / parte.quantidade
+                    if parte.opcoes[0].startswith("#") and not tem:
+                        descricao["exemplos"] = aceitos[:5]
+                ingredientes.append(descricao)
+            avaliadas.append((_ordem(receita, item, faltas), receita, ingredientes))
+        avaliadas.sort(key=lambda tripla: tripla[0])
+        limite = max(1, min(limite, 30))
+        return {
+            **self._cabecalho(mundo),
+            **catalogo.situacao(),
+            "item": item,
+            "nome": catalogo.nome(item),
+            "tem": estoque[item],
+            "total_de_receitas": len(avaliadas),
+            "receitas": [
+                {
+                    "id": receita.ident,
+                    "tipo": receita.tipo,
+                    "produz": [
+                        {"item": catalogo.preferido(p.opcoes[0]), "quantidade": p.quantidade}
+                        for p in receita.saidas
+                    ],
+                    "ingredientes": ingredientes,
+                    **_detalhes(receita),
+                }
+                for _, receita, ingredientes in avaliadas[:limite]
+            ],
+            "outros_itens_parecidos": outros,
+        }
+
+    def para_que_serve(self, busca: str, mod: str = "", limite: int = 60) -> dict[str, Any]:
+        """Lista o que dá para produzir com um item."""
+        mundo = self._mundo()
+        catalogo = self._catalogo_pronto(mundo)
+        item, outros = _escolher_item(catalogo, busca)
+        usos: dict[str, dict[str, Any]] = {}
+        filtro = mod.casefold().strip().replace(" ", "")
+        for receita in catalogo.que_usam(item):
+            for parte in receita.saidas:
+                produto = parte.opcoes[0]
+                if produto != item and filtro in produto.split(":")[0].replace("_", ""):
+                    uso = usos.setdefault(produto, {"produz": produto, "tipos": []})
+                    if receita.tipo not in uso["tipos"]:
+                        uso["tipos"].append(receita.tipo)
+        por_mod = Counter(produto.split(":")[0] for produto in usos)
+        limite = max(1, min(limite, _LIMITE_MAXIMO))
+        return {
+            **self._cabecalho(mundo),
+            **catalogo.situacao(),
+            "item": item,
+            "nome": catalogo.nome(item),
+            "total_de_usos": len(usos),
+            "usos_por_mod": dict(por_mod.most_common(40)),
+            "usos": list(usos.values())[:limite],
+            "outros_itens_parecidos": outros,
+        }
+
+    def buscar_guias(self, busca: str, mod: str = "", limite: int = 8) -> dict[str, Any]:
+        """Procura nos guias que vêm dentro dos mods."""
+        catalogo = self._catalogo_pronto(self._mundo())
+        return {"paginas": catalogo.buscar_guias(busca, mod, max(1, min(limite, 25)))}
+
+    def ler_guia(self, ident: str) -> dict[str, Any]:
+        """Devolve o texto de uma página de guia."""
+        pagina = self._catalogo_pronto(self._mundo()).pagina(ident)
+        if pagina is None:
+            raise LookupError(f"Não existe a página '{ident}'. Use buscar_guias para achar o id.")
+        cortado = len(pagina["texto"]) > _MAXIMO_DO_GUIA
+        return {**pagina, "texto": pagina["texto"][:_MAXIMO_DO_GUIA], "cortado": cortado}
 
     def _missoes(self, mundo: Mundo) -> tuple[Livro, Progresso]:
         livro = self._livro(mundo)
@@ -285,17 +406,53 @@ def _resumir(recipiente: Recipiente, termo: str = "") -> dict[str, Any]:
     }
 
 
-def _descrever(tarefa: Tarefa, progresso: Progresso, estoque: Counter[str]) -> dict[str, Any]:
+class _Avaliador:
+    """Compara exigências de missões com os itens do jogador."""
+
+    def __init__(self, progresso: Progresso, estoque: Counter[str], catalogo: Catalogo) -> None:
+        self.progresso = progresso
+        self._estoque = estoque
+        self._catalogo = catalogo if catalogo.pronto() else None
+        self._tags: dict[str, list[str]] = {}
+
+    def possuidos(self, tarefa: Tarefa) -> int | None:
+        """Quantos itens aceitos o jogador tem; None se não der para saber."""
+        aceitos = set(tarefa.itens)
+        if tarefa.tags and self._catalogo is None:
+            return self._somar(aceitos) or None
+        for tag in tarefa.tags:
+            if tag not in self._tags and self._catalogo is not None:
+                self._tags[tag] = self._catalogo.itens_da_tag(tag)
+            aceitos.update(self._tags[tag])
+        return self._somar(aceitos) if tarefa.itens or tarefa.tags else None
+
+    def _somar(self, itens: set[str]) -> int:
+        return sum(self._estoque[item] for item in itens)
+
+    def prontidao(self, missao: Missao) -> float:
+        """Calcula, de 0 a 1, quanto das exigências o jogador já tem."""
+        pendentes = tarefas_pendentes(missao, self.progresso)
+        if not pendentes:
+            return 0.0
+        partes = [min(1.0, (self.possuidos(t) or 0) / max(1, t.quantidade)) for t in pendentes]
+        return sum(partes) / len(partes)
+
+
+def _descrever(tarefa: Tarefa, avaliador: _Avaliador) -> dict[str, Any]:
     descricao: dict[str, Any] = {"tipo": tarefa.tipo}
     if tarefa.itens:
         descricao["aceita"] = tarefa.itens[:12]
     if tarefa.tags:
         descricao["aceita_tags"] = tarefa.tags[:12]
+    if tarefa.filtro:
+        descricao["aceita_pelo_filtro"] = tarefa.filtro
     if tarefa.detalhe:
         descricao["alvo"] = tarefa.detalhe
     descricao["precisa"] = tarefa.quantidade
-    if tarefa.itens:
-        descricao["tem"] = tarefa.possuidos(estoque)
+    tem = avaliador.possuidos(tarefa)
+    if tem is not None:
+        descricao["tem"] = tem
+    progresso = avaliador.progresso
     if tarefa.ident in progresso.concluidos:
         descricao["concluida"] = True
     elif tarefa.ident in progresso.parciais:
@@ -310,10 +467,36 @@ def _avanco_por_capitulo(livro: Livro, progresso: Progresso) -> dict[str, float]
     return {capitulo: feitas[capitulo] / total[capitulo] for capitulo in total}
 
 
-def _prontidao(missao: Missao, progresso: Progresso, estoque: Counter[str]) -> float:
-    """Calcula, de 0 a 1, quanto das exigências o jogador já tem."""
-    pendentes = tarefas_pendentes(missao, progresso)
-    if not pendentes:
-        return 0.0
-    partes = [min(1.0, t.possuidos(estoque) / max(1, t.quantidade)) for t in pendentes]
-    return sum(partes) / len(partes)
+def _escolher_item(catalogo: Catalogo, busca: str) -> tuple[str, list[str]]:
+    """Escolhe o item mais parecido com a busca e devolve também os próximos."""
+    itens = catalogo.achar_itens(busca)
+    if not itens:
+        raise LookupError(
+            f"Nenhum item encontrado com '{busca}'. Use o nome ou identificador em inglês."
+        )
+    # Quando vários mods têm o mesmo material, o modpack entrega só um deles.
+    escolhido = catalogo.preferido(itens[0])
+    return escolhido, [item for item in itens if item != escolhido][:15]
+
+
+def _ordem(receita: Receita, item: str, faltas: float) -> tuple[bool, float, bool, int, str]:
+    """Ordena: produto principal primeiro, depois a que falta menos e a mais simples."""
+    principal = bool(receita.saidas) and item in receita.saidas[0].opcoes
+    proporcao = faltas / max(1, len(receita.entradas))
+    na_bancada = receita.tipo.startswith("minecraft:")
+    return not principal, proporcao, not na_bancada, len(receita.entradas), receita.ident
+
+
+def _detalhes(receita: Receita) -> dict[str, Any]:
+    """Outros dados úteis: desenho na bancada, energia, tempo e condições da máquina."""
+    ignorar = {"type", "category", "group", "show_notification"}
+    simples = {
+        chave: valor
+        for chave, valor in receita.dados.items()
+        if chave not in ignorar and isinstance(valor, str | int | float)
+    }
+    detalhes: dict[str, Any] = {"detalhes": simples} if simples else {}
+    if "pattern" in receita.dados:
+        detalhes["desenho"] = receita.dados["pattern"]
+        detalhes["legenda"] = receita.dados.get("key", {})
+    return detalhes

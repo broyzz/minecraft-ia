@@ -3,6 +3,7 @@
 import gzip
 import json
 import struct
+import zipfile
 import zlib
 from dataclasses import dataclass
 from pathlib import Path
@@ -139,6 +140,52 @@ def _gravar_missoes(instancia: Path, save: Path) -> None:
     )
 
 
+def _gravar_mod(instancia: Path) -> None:
+    """Cria um mod com receitas, tags, nomes e guias."""
+
+    def bancada(resultado: str, ingrediente: dict[str, str], **extra: Any) -> dict[str, Any]:
+        return {
+            "type": "minecraft:crafting_shaped",
+            "pattern": ["##", " X"],
+            "key": {"#": ingrediente, "X": {"item": "minecraft:diamond"}},
+            "result": {"id": resultado, "count": 2},
+            **extra,
+        }
+
+    ausente = {"neoforge:conditions": [{"type": "neoforge:mod_loaded", "modid": "ausente"}]}
+    arquivos: dict[str, Any] = {
+        "META-INF/neoforge.mods.toml": '[[mods]]\nmodId = "maquinas"\n',
+        "data/maquinas/recipe/prensa.json": bancada("maquinas:prensa", {"tag": "c:ingots"}),
+        "data/maquinas/recipe/extra.json": bancada(
+            "maquinas:extra", {"item": "minecraft:dirt"}, **ausente
+        ),
+        "data/c/tags/item/ingots.json": {"values": ["#c:ingots/iron", {"id": "a:ouro"}]},
+        "data/c/tags/item/ingots/iron.json": {"values": ["minecraft:iron_ingot"]},
+        "assets/maquinas/lang/en_us.json": {
+            "block.maquinas.prensa": "Iron Press",
+            "maquinas.ponder.prensa.header": "Using the Press",
+            "maquinas.ponder.prensa.text_1": "Needs rotation",
+            "livro.texto": "The $(item)Press/$ makes plates.",
+        },
+        "assets/maquinas/patchouli_books/guia/en_us/entries/inicio.json": {
+            "name": "First Steps",
+            "pages": [{"type": "text", "text": "livro.texto"}, "maquinas:prensa"],
+        },
+        "assets/maquinas/ae2guide/redes.md": "---\ntitle: x\n---\n# Networks\n\nUse <b>cables</b>.",
+    }
+    (instancia / "mods").mkdir()
+    with zipfile.ZipFile(instancia / "mods/maquinas.jar", "w") as mod:
+        for nome, conteudo in arquivos.items():
+            mod.writestr(nome, conteudo if isinstance(conteudo, str) else json.dumps(conteudo))
+
+
+@pytest.fixture(autouse=True)
+def casa(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Evita que os testes usem a base de receitas do usuário."""
+    pasta_da_casa = tmp_path_factory.mktemp("casa")
+    monkeypatch.setattr(Path, "home", lambda: pasta_da_casa)
+
+
 @pytest.fixture
 def pasta(tmp_path: Path) -> Path:
     """Pasta de instâncias com um modpack e um mundo."""
@@ -230,4 +277,5 @@ def pasta(tmp_path: Path) -> Path:
         ],
     )
     _gravar_missoes(instancia, save)
+    _gravar_mod(instancia)
     return tmp_path
